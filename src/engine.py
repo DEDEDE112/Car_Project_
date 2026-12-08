@@ -4,14 +4,21 @@ import faiss
 import numpy as np
 from openai import OpenAI
 import streamlit as st
+import hashlib
+from pathlib import Path
+
+MODEL_NAME = 'paraphrase-multilingual-MiniLM-L12-v2'
+# 本地與 GitHub / Streamlit Cloud 都以程式位置推算，不寫死絕對路徑
+CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
 
 class RAGEngine:
     def __init__(self, documents, chunk_size=500, chunk_overlap=100):
-        # 使用支援多國語言的模型，適合處理台灣法院判決書
-        self.model = SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2')
-        self.documents = documents  # 原始完整判決書全文（用於最終顯示、丟給 LLM 生成報告）
+        self.model = SentenceTransformer(MODEL_NAME)
+        self.documents = documents
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
+        self.chunk_texts, self.chunk_doc_ids = self._build_chunks()
+        self.index = self._load_or_build_index()   # 原本是 self.build_index()
 
         # ⚠️ 關鍵修正：模型 max_seq_length 約 128 token（中文約 100~150 字），
         # 但判決書全文平均長達 8,500 字。若直接對整份判決書做 encode()，
@@ -48,7 +55,33 @@ class RAGEngine:
                 if start + self.chunk_size >= length:
                     break
         return chunk_texts, chunk_doc_ids
+    def _cache_key(self):
+        """資料、切塊參數或模型任一改變，key 就會變，自動重建，不會用到過期索引。"""
+        h = hashlib.sha256()
+        h.update(f"{MODEL_NAME}|{self.chunk_size}|{self.chunk_overlap}|{len(self.chunk_texts)}".encode())
+        for t in self.chunk_texts:
+            h.update(t.encode("utf-8"))
+        return h.hexdigest()[:16]
 
+    def _load_or_build_index(self):
+        path = CACHE_DIR / f"faiss_{self._cache_key()}.index"
+        if path.exists():
+            try:
+                index = faiss.read_index(str(path))
+                if index.ntotal == len(self.chunk_texts):
+                    print(f"✅ 載入索引快取：{path.name}")
+                    return index
+            except Exception as e:
+                print(f"⚠️ 快取讀取失敗，改為重建：{e}")
+        index = self.build_index()
+        try:
+            CACHE_DIR.mkdir(exist_ok=True)
+            faiss.write_index(index, str(path))
+            print(f"💾 已儲存索引快取：{path.name}")
+        except Exception as e:
+            print(f"⚠️ 無法寫入快取（不影響運作）：{e}")
+        return index
+    
     def build_index(self):
         # 對「chunk」而非整份判決書做向量化，確保每個向量都對應到
         # 模型實際讀得完的一小段文字。
