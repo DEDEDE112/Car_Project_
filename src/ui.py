@@ -55,11 +55,11 @@ TYPES = ["車損與維修費", "營業損失", "押金返還", "違約金", "其
 ROLES = ["承租人", "出租人", "其他／協助詢問"]
 
 
-def _parse_risk_level(report):
-    """只採用最後一個明確標籤，缺少標籤不推定為低風險。"""
-    matches = re.findall(r"【\s*風險等級\s*[:：]\s*([高中低])\s*】", report)
-    return matches[-1] if matches else "未判定"
+RISK_RE = re.compile(r"[【\[]?\s*風險等級\s*[:：]\s*[【\[]?\s*([高中低])\s*(?:風險)?\s*[】\]]?")
 
+def _parse_risk_level(report):
+    matches = RISK_RE.findall(report)
+    return matches[-1] if matches else "未判定"
 
 def _estimate_case_similarity(distances):
     return round(sum(1 / (1 + float(d)) for d in distances) / len(distances), 3) if distances else 0.0
@@ -111,8 +111,10 @@ def _report_sections(report):
             if any(x.strip() for x in lines):
                 sections.append((title, "\n".join(lines).strip()))
             title, lines = heading.group(2).strip(" *#"), []
-        elif not re.fullmatch(r"\s*(?:\*\*)?【\s*風險等級\s*[:：]\s*[高中低]\s*】(?:\*\*)?\s*", line):
-            lines.append(line)
+        else:
+            line = RISK_RE.sub("", line).rstrip()
+            if line.strip() or lines:   # 避免移除標籤後留下多餘空行
+                lines.append(line)
     if any(x.strip() for x in lines):
         sections.append((title, "\n".join(lines).strip()))
     return sections or [("分析內容", report)]
