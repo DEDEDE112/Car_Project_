@@ -1,9 +1,8 @@
-streamlit
-openai
-pandas
-openpyxl
-torch
-torchvision
+pandas>=2.2,<3
+streamlit>=1.40,<2
 sentence-transformers
 faiss-cpu
+openai
+openpyxl
 numpy
+tzdata
